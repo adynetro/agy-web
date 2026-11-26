@@ -81,7 +81,7 @@ class Settings(BaseModel):
     brand_badge: str = Field(default="AGY 2.0", description="Badge text displayed in sidebar header")
     brand_title: str = Field(default="Google Antigravity (agy)", description="Browser page title")
     brand_tagline: str = Field(
-        default="Autonomous AI agent for your homelab infrastructure. Monitor system health, manage containers, audit networks, and maintain server reliability.",
+        default="Next-generation AI agent development platform. Orchestrate, build, and deploy with Google Antigravity.",
         description="Welcome banner hero subtitle / description",
     )
     brand_accent_color: str = Field(default="#3186FF", description="Primary accent color in hex")
