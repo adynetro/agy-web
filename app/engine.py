@@ -33,10 +33,10 @@ class AgentEngine:
             stdout, _ = await proc.communicate()
             output = stdout.decode("utf-8", errors="ignore")
             
-            # Lines format: "gemini-3.8-flash-high     Gemini 3.8 Flash (High)"
+            # Lines format: "gemini-4-hydrogen-high    Gemini 4 Hydrogen (High)"
             models: List[Dict[str, str]] = []
             for line in output.splitlines():
-                line = re.sub(r"^[⠋⠙⠹⠸⠼⠴⠦⠧]\s+Fetching available models\.\.\.", "", line).strip()
+                line = re.sub(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+Fetching available models\.\.\.", "", line).strip()
                 if not line:
                     continue
                 parts = line.split(maxsplit=1)
@@ -49,19 +49,19 @@ class AgentEngine:
             if not models:
                 # Fallback models if parsing returns empty
                 return [
-                    {"id": "gemini-3.8-flash-high", "name": "Gemini 3.8 Flash (High)"},
-                    {"id": "gemini-3.8-flash-medium", "name": "Gemini 3.8 Flash (Medium)"},
-                    {"id": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash (Low)"},
-                    {"id": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6 (Thinking)"},
-                    {"id": "claude-opus-4-6-thinking", "name": "Claude Opus 4.6 (Thinking)"},
-                    {"id": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)"},
+                    {"id": "gemini-4-hydrogen-high", "name": "Gemini 4 Hydrogen (High)"},
+                    {"id": "gemini-4-hydrogen-xhigh", "name": "Gemini 4 Hydrogen (XHigh)"},
+                    {"id": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen (Medium)"},
+                    {"id": "gemini-4-hydrogen-low", "name": "Gemini 4 Hydrogen (Low)"},
                 ]
             return models
         except Exception as e:
             print(f"Error fetching models: {e}")
             return [
-                {"id": "gemini-3.8-flash-high", "name": "Gemini 3.8 Flash (High)"},
-                {"id": "gemini-3.8-flash-medium", "name": "Gemini 3.8 Flash (Medium)"},
+                {"id": "gemini-4-hydrogen-high", "name": "Gemini 4 Hydrogen (High)"},
+                {"id": "gemini-4-hydrogen-xhigh", "name": "Gemini 4 Hydrogen (XHigh)"},
+                {"id": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen (Medium)"},
+                {"id": "gemini-4-hydrogen-low", "name": "Gemini 4 Hydrogen (Low)"},
             ]
 
     def _extract_tool_summary(self, tool_name: str, tool_info: Dict[str, Any]) -> str:
@@ -116,7 +116,7 @@ class AgentEngine:
         if settings.dangerously_skip_permissions:
             cmd.append("--dangerously-skip-permissions")
 
-        if conversation_id:
+        if conversation_id and not conversation_id.startswith("temp_"):
             cmd.extend(["--conversation", conversation_id])
 
         if selected_model:
@@ -125,7 +125,7 @@ class AgentEngine:
         if selected_effort:
             has_effort_in_name = any(
                 selected_model.endswith(f"-{eff}")
-                for eff in ["low", "medium", "high", "max", "thinking"]
+                for eff in ["low", "medium", "high", "xhigh", "max", "thinking"]
             )
             if not has_effort_in_name:
                 cmd.extend(["--effort", selected_effort])
@@ -167,6 +167,8 @@ class AgentEngine:
 
                 # Concurrent reader for stdout and stderr
                 queue: asyncio.Queue[tuple[bool, Optional[str]]] = asyncio.Queue()
+                stderr_lines: List[str] = []
+                emitted_result_error = False
 
                 async def read_stream(stream, is_stderr: bool):
                     try:
@@ -193,6 +195,7 @@ class AgentEngine:
                         continue
 
                     if is_stderr:
+                        stderr_lines.append(line)
                         lvl = "warning" if "warning:" in line.lower() else "error"
                         yield {
                             "event": "cli_log",
@@ -357,6 +360,9 @@ class AgentEngine:
                         usage = res.get("usage", {})
                         tot_tok = usage.get("total_tokens", 0)
                         status_str = res.get("status", "SUCCESS")
+                        err_val = res.get("error")
+                        if status_str == "ERROR" or err_val:
+                            emitted_result_error = True
                         yield {
                             "event": "cli_log",
                             "conversation_id": current_conv_id,
@@ -370,7 +376,7 @@ class AgentEngine:
                             "conversation_id": current_conv_id,
                             "status": status_str,
                             "response": res.get("response", ""),
-                            "error": res.get("error"),
+                            "error": err_val,
                             "duration_seconds": dur,
                             "num_turns": res.get("num_turns"),
                             "usage": usage,
@@ -391,15 +397,13 @@ class AgentEngine:
                         "message": f"agy process exited with code {return_code}",
                         "timestamp": time.time(),
                     }
-                    if proc.stderr:
-                        stderr_bytes = await proc.stderr.read()
-                        err_msg = stderr_bytes.decode("utf-8", errors="replace").strip()
-                        if err_msg:
-                            yield {
-                                "event": "error",
-                                "conversation_id": current_conv_id,
-                                "error": f"agy exited with code {return_code}: {err_msg}"
-                            }
+                    if not emitted_result_error:
+                        err_msg = "\n".join(stderr_lines).strip()
+                        yield {
+                            "event": "error",
+                            "conversation_id": current_conv_id,
+                            "error": f"agy exited with code {return_code}" + (f": {err_msg}" if err_msg else "")
+                        }
 
             except asyncio.CancelledError:
                 # Cancel requested

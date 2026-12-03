@@ -8,14 +8,15 @@ class AgyApp {
     this.channels = [];
     this.systemInfo = null;
     
-    this.selectedModel = 'gemini-3.8-flash-high';
+    this.selectedModel = 'gemini-4-hydrogen-high';
+    this.serverDefaultModel = 'gemini-4-hydrogen-high';
     this.selectedEffort = 'high';
     this.selectedMode = 'auto';
     this.selectedCwd = '';
     
     this.isGenerating = false;
     this.generatingSessions = new Set();
-    this.selectedModel = localStorage.getItem('agy_model') || 'gemini-3.8-flash-high';
+    this.selectedModel = localStorage.getItem('agy_model') || 'gemini-4-hydrogen-high';
     this.selectedEffort = localStorage.getItem('agy_effort') || 'high';
     this.selectedMode = localStorage.getItem('agy_mode') || 'auto';
     this.ws = null;
@@ -26,7 +27,7 @@ class AgyApp {
 
     // Model & Token Telemetry State
     this.telemetry = {
-      modelName: 'Gemini 3.8 Flash (High)',
+      modelName: 'Gemini 4 Hydrogen (High)',
       inputTokens: 0,
       outputTokens: 0,
       thinkingTokens: 0,
@@ -998,7 +999,8 @@ class AgyApp {
           if (this.dom.cwdInput) this.dom.cwdInput.value = s.default_cwd;
         }
 
-        this.selectedModel = savedModel || s.default_model || 'gemini-3.8-flash-high';
+        this.serverDefaultModel = s.default_model || 'gemini-4-hydrogen-high';
+        this.selectedModel = savedModel || this.serverDefaultModel;
         this.selectedEffort = savedEffort || s.default_effort || 'high';
         this.selectedMode = savedMode || s.default_mode || 'auto';
 
@@ -1024,6 +1026,20 @@ class AgyApp {
     try {
       const res = await fetch('/api/models');
       this.models = await res.json();
+      if (Array.isArray(this.models) && this.models.length > 0) {
+        // Migrate obsolete or invalid localStorage model selections to an available model
+        const isValid = this.models.some(m => m.id === this.selectedModel);
+        if (!isValid) {
+          const serverPreferred = this.models.find(m => m.id === this.serverDefaultModel);
+          this.selectedModel = serverPreferred ? serverPreferred.id : this.models[0].id;
+          localStorage.setItem('agy_model', this.selectedModel);
+        }
+        const matched = this.models.find(m => m.id === this.selectedModel);
+        if (matched) {
+          this.telemetry.modelName = matched.name;
+        }
+      }
+
       const elModel = document.getElementById('settings-model') || this.dom.modelSelect;
       if (elModel && Array.isArray(this.models) && this.models.length > 0) {
         elModel.innerHTML = '';
@@ -1033,6 +1049,19 @@ class AgyApp {
           opt.textContent = m.name;
           if (m.id === this.selectedModel) opt.selected = true;
           elModel.appendChild(opt);
+        });
+      }
+
+      const elCronModel = document.getElementById('cron-edit-model');
+      if (elCronModel && Array.isArray(this.models) && this.models.length > 0) {
+        const prevVal = elCronModel.value;
+        elCronModel.innerHTML = '<option value="">Default (Inherit / Global)</option>';
+        this.models.forEach(m => {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = m.name;
+          if (m.id === prevVal) opt.selected = true;
+          elCronModel.appendChild(opt);
         });
       }
     } catch (e) {
@@ -1615,7 +1644,7 @@ class AgyApp {
       return;
     }
 
-    if (type === 'token') {
+    if (type === 'token' || type === 'agent_response') {
       if (data.usage) {
         this.telemetry.inputTokens = data.usage.input_tokens || this.telemetry.inputTokens;
         this.telemetry.outputTokens = data.usage.output_tokens || this.telemetry.outputTokens;
@@ -1691,11 +1720,17 @@ class AgyApp {
 
       if (this.currentAssistantMessage) {
         this.currentAssistantMessage.isStreaming = false;
-        if (data.response && !this.currentAssistantMessage.content) {
+        if (data.status === 'ERROR' || data.error) {
+          const errText = data.error || 'Agent execution failed.';
+          this.currentAssistantMessage.content += (this.currentAssistantMessage.content ? '\n\n' : '') + `⚠️ **Error:** ${errText}`;
+        } else if (data.response && !this.currentAssistantMessage.content) {
           this.currentAssistantMessage.content = data.response;
         }
         this.currentAssistantMessage.usage = data.usage;
         this.currentAssistantMessage.duration_seconds = data.duration_seconds;
+      }
+      if ((data.status === 'ERROR' || data.error) && this.activeConversationId && this.activeConversationId.startsWith('temp_')) {
+        this.activeConversationId = null;
       }
       this.setGenerating(false);
       this.updateDynamicActionButton('idle');
@@ -1704,8 +1739,12 @@ class AgyApp {
       this.fetchQuotaMetrics(true);
       this.fetchSystemMetrics();
 
-      const finalResponse = (data.response || (this.currentAssistantMessage ? this.currentAssistantMessage.content : '')).trim();
-      this.jarvis?.onResult(finalResponse);
+      if (data.status === 'ERROR' || data.error) {
+        this.jarvis?.onError(data.error || 'Agent execution failed.');
+      } else {
+        const finalResponse = (data.response || (this.currentAssistantMessage ? this.currentAssistantMessage.content : '')).trim();
+        this.jarvis?.onResult(finalResponse);
+      }
     } else if (type === 'error') {
       if (data.conversation_id) {
         this.generatingSessions.delete(data.conversation_id);
@@ -1720,6 +1759,9 @@ class AgyApp {
       if (this.currentAssistantMessage) {
         this.currentAssistantMessage.isStreaming = false;
         this.currentAssistantMessage.content += `\n\n⚠️ **Error:** ${data.error}`;
+      }
+      if (this.activeConversationId && this.activeConversationId.startsWith('temp_')) {
+        this.activeConversationId = null;
       }
       this.setGenerating(false);
       this.updateDynamicActionButton('idle');
@@ -3132,7 +3174,7 @@ class AgyApp {
     const elSkip = document.getElementById('settings-skip-permissions');
 
     const payload = {
-      default_model: elModel ? elModel.value : 'gemini-3.8-flash-high',
+      default_model: elModel ? elModel.value : (this.serverDefaultModel || 'gemini-4-hydrogen-high'),
       default_effort: elEffort ? elEffort.value : 'high',
       default_mode: elMode ? elMode.value : 'auto',
       default_cwd: elCwd ? elCwd.value : '',

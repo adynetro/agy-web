@@ -377,7 +377,11 @@ class SessionManager:
 
                 if ev_type == "result":
                     session.result = event
-                    session.status = "completed"
+                    if event.get("status") == "ERROR" or event.get("error"):
+                        session.status = "error"
+                        session.error = event.get("error") or "Agent turn returned an error"
+                    else:
+                        session.status = "completed"
                     session.is_generating = False
 
                 elif ev_type == "error":

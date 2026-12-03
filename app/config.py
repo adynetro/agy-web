@@ -30,7 +30,7 @@ class Settings(BaseModel):
     host: str = Field(default="0.0.0.0", description="Server host to bind")
     port: int = Field(default=8000, description="Server port")
     agy_bin: str = Field(default_factory=find_agy_bin, description="Path to agy binary")
-    default_model: str = Field(default="gemini-3.8-flash-high", description="Default model ID")
+    default_model: str = Field(default="gemini-4-hydrogen-high", description="Default model ID")
     default_effort: str = Field(default="high", description="Default reasoning effort (low, medium, high, max)")
     default_mode: str = Field(default="auto", description="Default execution mode (auto, plan, accept-edits)")
     default_cwd: str = Field(default_factory=lambda: str(Path.home()), description="Default working directory for tasks")
