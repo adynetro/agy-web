@@ -857,12 +857,10 @@ button, a, input, select, textarea, .suggestion-card, .conv-item, .design-tab-bt
   width: 36px;
   height: 36px;
   border-radius: var(--radius-full);
-  background: var(--floating-dock-bg, rgba(22, 27, 34, 0.75));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-color);
+  background: var(--surface-card);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   color: var(--text-primary);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
   cursor: pointer;
   transition: all 0.2s ease;
   padding: 0;
@@ -959,22 +957,21 @@ button, a, input, select, textarea, .suggestion-card, .conv-item, .design-tab-bt
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
-  background: var(--floating-dock-bg, rgba(22, 27, 34, 0.75));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-color);
+  padding: 5px 6px;
+  background: var(--surface-card);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: var(--radius-full);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   pointer-events: auto;
+  overflow: visible;
   transition: all 0.2s ease;
 }
 
 [data-theme="light"] .chat-controls,
 [data-theme="light"] .btn-sidebar-toggle {
-  background: rgba(255, 255, 255, 0.85);
-  border-color: rgba(0, 0, 0, 0.1);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
 }
 
 .select-control {
@@ -2007,7 +2004,7 @@ input:checked + .slider:before {
    Live CLI Console & Real-Time Feedback Styles
    ========================================================================== */
 
-/* Header Icon-Only Action Buttons (Processes, Follow CLI, Theme) */
+/* Header Icon-Only Action Buttons (Processes, Follow CLI, Commands, Theme) */
 .btn-header-icon-only {
   display: inline-flex;
   align-items: center;
@@ -2016,56 +2013,86 @@ input:checked + .slider:before {
   width: 36px;
   height: 36px;
   min-width: 36px;
-  background-color: var(--bg-secondary);
+  background-color: var(--surface-elevated);
   color: var(--text-primary);
-  border: 1px solid var(--border-color);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: var(--radius-full);
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
   box-sizing: border-box;
-  padding: 0;
+  padding: 0 !important;
+  gap: 0 !important;
   font-size: 15px;
+  line-height: 1;
+}
+
+[data-theme="light"] .btn-header-icon-only {
+  background-color: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #0f172a;
 }
 
 .btn-header-icon-only:hover {
-  background-color: var(--bg-hover);
+  background-color: #2d333b;
   border-color: var(--accent-primary);
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+[data-theme="light"] .btn-header-icon-only:hover {
+  background-color: #e2e8f0;
+  border-color: var(--accent-primary);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
 }
 
 .btn-header-icon-only.active,
 .btn-header-icon-only.has-active {
   border-color: #10b981;
-  background-color: rgba(16, 185, 129, 0.12);
+  background-color: rgba(16, 185, 129, 0.18);
+}
+
+.btn-header-commands .commands-slash-glyph {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--accent-primary);
+  line-height: 1;
 }
 
 .btn-header-icon-only .processes-count-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: -5px;
+  right: -5px;
   background: var(--accent-primary);
   color: #fff;
-  border: 2px solid var(--bg-primary);
+  border: 2px solid var(--surface-card);
   font-size: 10px;
   font-family: var(--font-mono);
   font-weight: 700;
   padding: 1px 5px;
   border-radius: var(--radius-full);
   line-height: 1.1;
-  box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+  box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+  z-index: 2;
 }
 
 .btn-header-icon-only .cli-btn-dot,
 .btn-header-icon-only .processes-btn-dot {
   position: absolute;
-  top: 5px;
-  left: 5px;
-  width: 6px;
-  height: 6px;
+  top: 2px;
+  left: 2px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background-color: #64748b;
+  border: 1.5px solid var(--surface-elevated);
+  pointer-events: none;
+}
+
+[data-theme="light"] .btn-header-icon-only .cli-btn-dot,
+[data-theme="light"] .btn-header-icon-only .processes-btn-dot {
+  border-color: #f1f5f9;
 }
 
 .btn-header-icon-only.active .cli-btn-dot,
@@ -2078,14 +2105,14 @@ input:checked + .slider:before {
 
 .btn-header-icon-only.drawer-open,
 .btn-header-icon-only.modal-open {
-  background-color: var(--bg-tertiary);
+  background-color: var(--accent-light);
   border-color: var(--accent-primary);
   color: var(--accent-primary);
 }
 
-/* Header CLI Stream & Processes Buttons (Unified Design) */
-.btn-header-cli,
-.btn-header-processes {
+/* Header CLI Stream & Processes Buttons (Legacy non-icon-only fallback) */
+.btn-header-cli:not(.btn-header-icon-only),
+.btn-header-processes:not(.btn-header-icon-only) {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -2131,15 +2158,18 @@ input:checked + .slider:before {
 
 .btn-header-cli.drawer-open,
 .btn-header-processes.modal-open {
-  background-color: var(--bg-tertiary);
+  background-color: var(--accent-light);
   border-color: var(--accent-primary);
   color: var(--accent-primary);
 }
 
 .cli-header-icon,
 .processes-header-icon {
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .processes-count-badge {
@@ -6000,7 +6030,7 @@ html[data-theme="light"] .proc-step-content {
     width: 100% !important;
     max-width: 100% !important;
     box-sizing: border-box !important;
-    overflow-x: hidden !important;
+    overflow: visible !important;
   }
 
   .chat-selects-group {
@@ -7046,6 +7076,128 @@ html[data-theme="light"] .proc-step-content {
   font-size: 38px;
   margin-bottom: 2px;
   opacity: 0.75;
+}
+
+/* ==========================================================================
+   Interactive Slash Command Palette (/command)
+   ========================================================================== */
+
+.slash-command-menu {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  margin-bottom: 8px;
+  background-color: var(--surface-card);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  pointer-events: auto;
+  z-index: 60;
+}
+
+[data-theme="light"] .slash-command-menu {
+  background-color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.15);
+}
+
+.slash-command-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background-color: var(--surface-elevated);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-muted);
+}
+
+.slash-command-list {
+  max-height: 290px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.slash-command-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.slash-command-item:hover,
+.slash-command-item.selected {
+  background-color: var(--accent-light);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.slash-command-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.slash-command-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-color);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.slash-command-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.slash-command-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-primary);
+}
+
+.slash-command-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slash-command-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 

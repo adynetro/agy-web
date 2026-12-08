@@ -126,6 +126,8 @@ class AgyApp {
 
       // Live CLI Console Drawer Elements
       btnHeaderCli: document.getElementById('btn-header-cli'),
+      btnHeaderCommands: document.getElementById('btn-header-commands'),
+      slashCommandMenu: document.getElementById('slash-command-menu'),
       cliConsoleDrawer: document.getElementById('cli-console-drawer'),
       cliConsoleHeader: document.getElementById('cli-console-header'),
       cliTitleText: document.getElementById('cli-title-text'),
@@ -229,6 +231,29 @@ class AgyApp {
 
     this.branding = null;
     this.currentTheme = 'dark';
+    this.slashMenuVisible = false;
+    this.slashSelectedIndex = 0;
+    this.filteredSlashCommands = [];
+    this.slashCommands = [
+      { cmd: '/processes', icon: '⚡', desc: 'Open Active Processes & Output Monitor', badge: 'Panel', type: 'action' },
+      { cmd: '/terminal', icon: '💻', desc: 'Toggle Follow Terminal (Live CLI Logs)', badge: 'Panel', type: 'action' },
+      { cmd: '/cron', icon: '⏰', desc: 'Open Scheduled Cron Jobs & Run History', badge: 'Panel', type: 'action' },
+      { cmd: '/settings', icon: '⚙️', desc: 'Open General Settings & Model Selection', badge: 'Modal', type: 'action' },
+      { cmd: '/channels', icon: '📡', desc: 'Configure Discord, Telegram, WhatsApp & Webhooks', badge: 'Modal', type: 'action' },
+      { cmd: '/system', icon: '🖥️', desc: 'Inspect Host Hardware, CPU, RAM & Storage', badge: 'Modal', type: 'action' },
+      { cmd: '/jarvis', icon: '🎙️', desc: 'Toggle J.A.R.V.I.S. Holographic Voice Mode', badge: 'Voice', type: 'action' },
+      { cmd: '/voice', icon: '🔊', desc: 'Toggle Automatic TTS Voice Responses', badge: 'Audio', type: 'action' },
+      { cmd: '/theme', icon: '🌓', desc: 'Switch between Dark Obsidian and Light Theme', badge: 'UI', type: 'action' },
+      { cmd: '/autoapprove', icon: '🛡️', desc: 'Toggle Auto-Approve Tool Permissions', badge: 'Safety', type: 'action' },
+      { cmd: '/new', icon: '✨', desc: 'Start a New Conversation Session', badge: 'Session', type: 'action' },
+      { cmd: '/abort', icon: '■', desc: 'Abort Currently Executing Turn', badge: 'Control', type: 'action' },
+      { cmd: '/btw', icon: '⚡', desc: 'Steer active running agent with a hint (/btw <hint>)', badge: 'Steer', type: 'insert' },
+      { cmd: '/plan', icon: '🗺️', desc: 'Start a step-by-step planning prompt (/plan <task>)', badge: 'Prompt', type: 'insert' },
+      { cmd: '/goal', icon: '🎯', desc: 'Run autonomous goal-oriented execution (/goal <task>)', badge: 'Prompt', type: 'insert' },
+      { cmd: '/boost', icon: '🚀', desc: 'Deep reasoning and rigorous verification (/boost <task>)', badge: 'Prompt', type: 'insert' },
+      { cmd: '/diff', icon: '🧾', desc: 'Inspect git diff and uncommitted workspace changes', badge: 'Prompt', type: 'action' },
+      { cmd: '/undo', icon: '↩️', desc: 'Revert the last file edits in workspace', badge: 'Prompt', type: 'action' },
+    ];
     this.init();
   }
 
@@ -380,29 +405,67 @@ class AgyApp {
   }
 
   bindEvents() {
-    // Send message on Enter (without Shift)
+    // Keyboard handling & interactive /command palette in prompt input
     this.dom.promptInput.addEventListener('keydown', (e) => {
+      if (this.slashMenuVisible && this.filteredSlashCommands.length > 0) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          this.slashSelectedIndex = (this.slashSelectedIndex + 1) % this.filteredSlashCommands.length;
+          this.renderSlashCommandMenu();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          this.slashSelectedIndex = (this.slashSelectedIndex - 1 + this.filteredSlashCommands.length) % this.filteredSlashCommands.length;
+          this.renderSlashCommandMenu();
+          return;
+        }
+        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+          e.preventDefault();
+          const chosen = this.filteredSlashCommands[this.slashSelectedIndex];
+          if (chosen) {
+            this.selectSlashCommand(chosen);
+          }
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.hideSlashMenu();
+          return;
+        }
+      }
+
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        const text = this.dom.promptInput.value.trim();
-        if (!text) return;
-
-        if (this.isGenerating) {
-          // If model is currently generating, Enter sends a /btw steering instruction!
-          const cleanBtw = text.startsWith('/btw') ? text.replace(/^\/btw\s*/, '') : text;
-          this.sendBtwSteering(cleanBtw);
-          this.dom.promptInput.value = '';
-          this.dom.promptInput.style.height = 'auto';
-        } else {
-          this.sendMessage();
-        }
+        this.sendMessage();
       }
     });
 
-    // Auto-resize input
+    // Auto-resize input & interactive /command menu filtering
     this.dom.promptInput.addEventListener('input', () => {
       this.dom.promptInput.style.height = 'auto';
-      this.dom.promptInput.style.height = Math.min(this.dom.promptInput.scrollHeight, 200) + 'px';
+      this.dom.promptInput.style.height = Math.min(180, Math.max(24, this.dom.promptInput.scrollHeight)) + 'px';
+      this.updateSlashMenuFromInput();
+    });
+
+    if (this.dom.btnHeaderCommands) {
+      this.dom.btnHeaderCommands.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.slashMenuVisible) {
+          this.hideSlashMenu();
+        } else {
+          this.openSlashMenu();
+        }
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!this.slashMenuVisible) return;
+      const menu = this.dom.slashCommandMenu;
+      const btn = this.dom.btnHeaderCommands;
+      if (menu && !menu.contains(e.target) && e.target !== this.dom.promptInput && (!btn || !btn.contains(e.target))) {
+        this.hideSlashMenu();
+      }
     });
 
     this.dom.btnSend.addEventListener('click', () => this.sendMessage());
@@ -451,14 +514,6 @@ class AgyApp {
           p.style.display = isClosed ? 'flex' : 'none';
           localStorage.setItem('agy_quota_panel_open', isClosed ? 'true' : 'false');
         }
-      });
-    }
-
-    // Auto-expanding textarea
-    if (this.dom.promptInput) {
-      this.dom.promptInput.addEventListener('input', () => {
-        this.dom.promptInput.style.height = 'auto';
-        this.dom.promptInput.style.height = Math.min(180, Math.max(24, this.dom.promptInput.scrollHeight)) + 'px';
       });
     }
 
@@ -1164,6 +1219,7 @@ class AgyApp {
     if (window.innerWidth <= 768) {
       this.closeSidebar();
     }
+    this.hideSlashMenu();
     this.activeConversationId = convId;
     try {
       localStorage.setItem('agy_active_conv_id', convId);
@@ -1173,10 +1229,12 @@ class AgyApp {
     const isGenerating = this.generatingSessions.has(convId);
     this.setGenerating(isGenerating);
     if (isGenerating) {
+      this.startLiveBanner();
       this.updateDynamicActionButton('thinking');
       this.setTerminalIndicator('live', 'LIVE');
       if (this.dom.btnHeaderCli) this.dom.btnHeaderCli.classList.add('active');
     } else {
+      this.stopLiveBanner();
       this.updateDynamicActionButton('idle');
       this.setTerminalIndicator('idle', 'IDLE');
       if (this.dom.btnHeaderCli) this.dom.btnHeaderCli.classList.remove('active');
@@ -1195,6 +1253,7 @@ class AgyApp {
       const res = await fetch(`/api/conversations/${convId}`);
       if (!res.ok) throw new Error('Not found');
       const data = await res.json();
+      if (this.activeConversationId !== convId) return;
       
       if (this.dom.convTitle) this.dom.convTitle.textContent = data.title || 'Conversation';
       this.updateTerminalTitle(data.title);
@@ -1427,20 +1486,195 @@ class AgyApp {
     }
   }
 
+  openSlashMenu(filterQuery = '') {
+    const q = (filterQuery || '').toLowerCase();
+    this.filteredSlashCommands = this.slashCommands.filter(item =>
+      !q || item.cmd.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q)
+    );
+    this.slashSelectedIndex = 0;
+    this.slashMenuVisible = this.filteredSlashCommands.length > 0;
+    this.renderSlashCommandMenu();
+  }
+
+  hideSlashMenu() {
+    this.slashMenuVisible = false;
+    if (this.dom.slashCommandMenu) {
+      this.dom.slashCommandMenu.style.display = 'none';
+    }
+    if (this.dom.btnHeaderCommands) {
+      this.dom.btnHeaderCommands.classList.remove('modal-open');
+    }
+  }
+
+  updateSlashMenuFromInput() {
+    const raw = this.dom.promptInput.value;
+    // Open interactive palette when input begins with "/" and has no whitespace yet
+    if (raw.startsWith('/') && !/\s/.test(raw)) {
+      this.openSlashMenu(raw);
+    } else if (this.slashMenuVisible) {
+      this.hideSlashMenu();
+    }
+  }
+
+  renderSlashCommandMenu() {
+    const menu = this.dom.slashCommandMenu;
+    if (!menu) return;
+    if (!this.slashMenuVisible || this.filteredSlashCommands.length === 0) {
+      menu.style.display = 'none';
+      return;
+    }
+
+    menu.innerHTML = '';
+    const header = document.createElement('div');
+    header.className = 'slash-command-header';
+    header.innerHTML = '<span>Interactive Commands</span><span>↑↓ Select · Enter Run · Esc Close</span>';
+    menu.appendChild(header);
+
+    const list = document.createElement('div');
+    list.className = 'slash-command-list';
+
+    this.filteredSlashCommands.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `slash-command-item${idx === this.slashSelectedIndex ? ' selected' : ''}`;
+      btn.innerHTML = `
+        <div class="slash-command-left">
+          <span class="slash-command-icon">${item.icon}</span>
+          <div class="slash-command-meta">
+            <span class="slash-command-name">${this.escapeHtml(item.cmd)}</span>
+            <span class="slash-command-desc">${this.escapeHtml(item.desc)}</span>
+          </div>
+        </div>
+        <span class="slash-command-badge">${this.escapeHtml(item.badge)}</span>
+      `;
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        this.selectSlashCommand(item);
+      });
+      list.appendChild(btn);
+    });
+
+    menu.appendChild(list);
+    menu.style.display = 'block';
+    if (this.dom.btnHeaderCommands) {
+      this.dom.btnHeaderCommands.classList.add('modal-open');
+    }
+  }
+
+  selectSlashCommand(item) {
+    this.hideSlashMenu();
+    if (item.type === 'insert') {
+      this.dom.promptInput.value = `${item.cmd} `;
+      this.dom.promptInput.focus();
+      this.dom.promptInput.style.height = 'auto';
+      this.dom.promptInput.style.height = Math.min(180, Math.max(24, this.dom.promptInput.scrollHeight)) + 'px';
+      return;
+    }
+    this.dom.promptInput.value = '';
+    this.dom.promptInput.style.height = 'auto';
+    this.executeSlashAction(item.cmd);
+  }
+
+  executeSlashAction(cmd) {
+    const clean = (cmd || '').trim().toLowerCase();
+    if (clean === '/cron' || clean === '/schedule') {
+      this.openCronModal();
+      return true;
+    }
+    if (clean === '/processes' || clean === '/proc') {
+      this.openProcessesModal();
+      return true;
+    }
+    if (clean === '/terminal' || clean === '/logs' || clean === '/cli') {
+      this.toggleCliConsole();
+      return true;
+    }
+    if (clean === '/settings') {
+      this.openSettingsModal('tab-general');
+      return true;
+    }
+    if (clean === '/channels') {
+      this.openSettingsModal('tab-discord');
+      return true;
+    }
+    if (clean === '/system') {
+      this.openSettingsModal('tab-host');
+      return true;
+    }
+    if (clean === '/jarvis') {
+      this.jarvis?.toggle();
+      return true;
+    }
+    if (clean === '/voice') {
+      this.jarvis?.toggleAutoSpeakChat();
+      return true;
+    }
+    if (clean === '/theme') {
+      this.toggleTheme();
+      return true;
+    }
+    if (clean === '/autoapprove') {
+      this.toggleAutoApprove();
+      return true;
+    }
+    if (clean === '/new') {
+      this.startNewChat();
+      return true;
+    }
+    if (clean === '/abort' || clean === '/stop') {
+      this.abortTurn();
+      return true;
+    }
+    if (clean === '/diff') {
+      this.dom.promptInput.value = 'Show git diff and uncommitted changes across the workspace';
+      this.sendMessage();
+      return true;
+    }
+    if (clean === '/undo') {
+      this.dom.promptInput.value = 'Revert the last file edits made in this workspace';
+      this.sendMessage();
+      return true;
+    }
+    return false;
+  }
+
   sendMessage() {
+    this.hideSlashMenu();
     const prompt = this.dom.promptInput.value.trim();
     if (!prompt) return;
 
-    if (prompt === '/cron' || prompt === '/schedule') {
-      this.openCronModal();
+    // Handle local interactive UI slash commands immediately
+    if (!prompt.includes(' ') && this.executeSlashAction(prompt)) {
       this.dom.promptInput.value = '';
       this.dom.promptInput.style.height = 'auto';
       return;
     }
 
-    if (this.isGenerating || prompt.startsWith('/btw')) {
-      const cleanBtw = prompt.startsWith('/btw') ? prompt.replace(/^\/btw\s*/, '') : prompt;
-      this.sendBtwSteering(cleanBtw);
+    const isCurrentTabRunning = Boolean(
+      this.activeConversationId && this.generatingSessions.has(this.activeConversationId)
+    );
+
+    // Clear stale generating state if switched to an idle tab
+    if (this.isGenerating && !isCurrentTabRunning) {
+      this.setGenerating(false);
+    }
+
+    if (prompt.startsWith('/btw')) {
+      const cleanBtw = prompt.replace(/^\/btw\s*/, '').trim();
+      if (!isCurrentTabRunning) {
+        alert('This conversation is currently idle (not executing a turn). Send a normal prompt or switch to an active running session.');
+        return;
+      }
+      if (cleanBtw) {
+        this.sendBtwSteering(cleanBtw);
+      }
+      this.dom.promptInput.value = '';
+      this.dom.promptInput.style.height = 'auto';
+      return;
+    }
+
+    if (this.isGenerating && isCurrentTabRunning) {
+      this.sendBtwSteering(prompt);
       this.dom.promptInput.value = '';
       this.dom.promptInput.style.height = 'auto';
       return;
@@ -1526,7 +1760,7 @@ class AgyApp {
         this.renderConversationList();
       }
 
-      if (convId && this.activeConversationId && convId !== this.activeConversationId) {
+      if (convId && convId !== this.activeConversationId) {
         return;
       }
 

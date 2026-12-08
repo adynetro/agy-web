@@ -445,12 +445,24 @@ class SessionManager:
         Includes live status, buffer delta since last_seq, and terminal logs.
         """
         session = self._sessions.get(conversation_id)
+        if session and session.task and session.task.done():
+            session.is_generating = False
+            if session.status == "running":
+                session.status = "completed"
 
-        # Check if an external process is running for this conversation
+        # Check if an external non-idle process is actively executing a turn for this conversation
+        # (Ignore idle interactive `agy` shells sitting in sleeping state 'S' without a prompt.)
         is_external_running = False
         external_pid = None
         for p in process_manager.list_processes():
-            if p.get("conversation_id") == conversation_id and (p.get("state") == "R" or p.get("state") == "S"):
+            if p.get("conversation_id") != conversation_id:
+                continue
+            is_actively_executing = (
+                bool(p.get("is_engine_managed"))
+                or bool(p.get("prompt"))
+                or p.get("state") == "R"
+            )
+            if is_actively_executing:
                 is_external_running = True
                 external_pid = p.get("pid")
                 break
