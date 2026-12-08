@@ -116,7 +116,7 @@ class AgentEngine:
         if settings.dangerously_skip_permissions:
             cmd.append("--dangerously-skip-permissions")
 
-        if conversation_id and not conversation_id.startswith("temp_"):
+        if conversation_id and not conversation_id.startswith(("temp_", "cron_")):
             cmd.extend(["--conversation", conversation_id])
 
         if selected_model:
@@ -130,7 +130,7 @@ class AgentEngine:
             if not has_effort_in_name:
                 cmd.extend(["--effort", selected_effort])
 
-        if selected_mode:
+        if selected_mode in ("accept-edits", "auto", "plan"):
             cmd.extend(["--mode", selected_mode])
 
         if selected_cwd and os.path.isdir(selected_cwd):

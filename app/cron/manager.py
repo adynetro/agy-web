@@ -15,6 +15,7 @@ except ImportError:
     HAS_CRONITER = False
 
 from app.config import settings
+from app.conversations import conv_manager
 from app.cron.models import CronJob, CronJobCreate, CronJobUpdate, CronRunRecord
 from app.session_manager import session_manager
 from app.channels.web import web_channel
@@ -293,21 +294,25 @@ class CronManager:
             prompt=job.prompt,
         )
 
-        # Determine target conversation
+        # Determine target conversation (agy 1.5+ requires --conversation to reference an existing UUID)
         conv_id: Optional[str] = None
         if job.target_type == "dedicated":
-            conv_id = f"cron_dedicated_{job.id}"
+            if job.target_conversation_id and conv_manager.conversation_exists(job.target_conversation_id):
+                conv_id = job.target_conversation_id
+            else:
+                conv_id = None
         elif job.target_type == "existing" and job.target_conversation_id:
             conv_id = job.target_conversation_id
         else:
-            # "new" conversation per run
-            conv_id = f"cron_{job.id}_{int(time.time())}"
+            # "new" conversation per run: let agy create a new valid UUID
+            conv_id = None
 
         run_record.conversation_id = conv_id
         start_ts = time.time()
+        session = None
 
         try:
-            print(f"[CronManager] Firing cron job '{job.name}' ({job.id}) in conversation '{conv_id}'")
+            print(f"[CronManager] Firing cron job '{job.name}' ({job.id}) in conversation '{conv_id or '<new>'}'")
             session, task = await session_manager.start_turn(
                 prompt=job.prompt,
                 conversation_id=conv_id,
@@ -323,6 +328,8 @@ class CronManager:
             duration = round(finished_ts - start_ts, 2)
             run_record.finished_at = finished_ts
             run_record.duration_seconds = duration
+            if session and session.conversation_id and not session.conversation_id.startswith(("temp_", "cron_")):
+                run_record.conversation_id = session.conversation_id
 
             # Inspect session results
             if session.status == "completed" or (session.result and session.result.get("status") == "SUCCESS"):
@@ -352,8 +359,11 @@ class CronManager:
             run_record.duration_seconds = duration
             run_record.status = "timeout"
             run_record.error = f"Execution exceeded maximum timeout of {job.timeout_seconds}s."
-            if conv_id:
-                await session_manager.abort_turn(conv_id)
+            if session and session.conversation_id and not session.conversation_id.startswith(("temp_", "cron_")):
+                run_record.conversation_id = session.conversation_id
+            abort_target = (session.conversation_id if session else None) or conv_id
+            if abort_target:
+                await session_manager.abort_turn(abort_target)
 
         except Exception as e:
             finished_ts = time.time()
@@ -362,6 +372,8 @@ class CronManager:
             run_record.duration_seconds = duration
             run_record.status = "failed"
             run_record.error = str(e)
+            if session and session.conversation_id and not session.conversation_id.startswith(("temp_", "cron_")):
+                run_record.conversation_id = session.conversation_id
 
         # Update Job state
         async with self._lock:
@@ -369,6 +381,8 @@ class CronManager:
             job.last_duration_seconds = run_record.duration_seconds
             job.last_error = run_record.error
             job.last_conversation_id = run_record.conversation_id
+            if job.target_type == "dedicated" and run_record.conversation_id:
+                job.target_conversation_id = run_record.conversation_id
             job.run_count += 1
             if not job.next_run_at or job.next_run_at <= time.time():
                 job.next_run_at = get_next_run(job.cron_expression, time.time() + 1)

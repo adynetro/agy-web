@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 import discord
 from app.channels.base import BaseChannel
 from app.config import settings, save_settings
+from app.conversations import conv_manager
 
 MAPPINGS_FILE = Path(__file__).resolve().parent.parent.parent / "config" / "discord_conv_map.json"
 
@@ -224,6 +225,10 @@ class DiscordChannel(BaseChannel):
                 print(f"[Discord] Could not create thread: {e}")
 
         conv_id = self._conv_map.get(chan_key)
+        if conv_id and not conv_manager.conversation_exists(conv_id):
+            self._conv_map.pop(chan_key, None)
+            self._save_mappings()
+            conv_id = None
 
         status_msg: Optional[discord.Message] = None
         try:
@@ -277,12 +282,15 @@ class DiscordChannel(BaseChannel):
                             pass
 
                 elif ev_type == "result":
-                    final_response = event.get("response", "")
-                    res_conv_id = event.get("conversation_id")
-                    if res_conv_id:
-                        captured_conv_id = res_conv_id
-                        self._conv_map[chan_key] = res_conv_id
-                        self._save_mappings()
+                    if event.get("status") == "ERROR" or event.get("error"):
+                        error_msg = event.get("error") or "Agent turn returned an error."
+                    else:
+                        final_response = event.get("response", "")
+                        res_conv_id = event.get("conversation_id")
+                        if res_conv_id:
+                            captured_conv_id = res_conv_id
+                            self._conv_map[chan_key] = res_conv_id
+                            self._save_mappings()
 
                 elif ev_type == "error":
                     error_msg = event.get("error", "Unknown error")

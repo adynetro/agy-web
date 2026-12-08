@@ -55,6 +55,15 @@ class ConversationManager:
         except Exception as e:
             print(f"Error saving deleted conversation IDs: {e}")
 
+    def conversation_exists(self, conversation_id: Optional[str]) -> bool:
+        """Return True if a conversation DB exists and has not been deleted."""
+        if not conversation_id or conversation_id.startswith(("temp_", "cron_")):
+            return False
+        if conversation_id in self._load_deleted_ids():
+            return False
+        db_file = self.conversations_dir / f"{conversation_id}.db"
+        return db_file.exists()
+
     def get_conversation_title(self, conversation_id: str) -> Optional[str]:
         """Fetch title for a specific conversation."""
         summary = self._get_db_summary(conversation_id)
