@@ -45,8 +45,17 @@ class JarvisVoiceOverlay {
     this.pulsePhase = 0;
     this.state = 'idle'; // 'idle' | 'listening' | 'thinking' | 'speaking'
 
-    // Dialogue State
+    // Dialogue & Mic Inactivity State
     this.silenceTimer = null;
+    this.continuousRestartTimer = null;
+    this.micInactivityTimer = null;
+    this.micCountdownInterval = null;
+    this.micDeadline = 0;
+    const savedTimeout = localStorage.getItem('jarvis_mic_timeout');
+    this.micTimeoutSec = savedTimeout !== null && !Number.isNaN(parseInt(savedTimeout, 10))
+      ? Math.max(0, parseInt(savedTimeout, 10))
+      : 30;
+    this.smoothedAudioLevel = 0;
     this.currentTranscript = '';
     this.activeSpeechChunks = [];
     this.currentChunkIndex = 0;
@@ -64,8 +73,26 @@ class JarvisVoiceOverlay {
     this.initSpeechSynthesis();
     this.initEventListeners();
     this.initKeyboardShortcuts();
+    this.initLifecycleGuards();
+    this.syncContinuousButtonUI();
+    this.updateMicButtonUI(false);
+    this.setState('idle');
     this.initAudioUnlockListeners();
     this.updateVoiceToggleUI();
+  }
+
+  initLifecycleGuards() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.isOpen && this.isListening) {
+        this.stopListening({ reason: 'background' });
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      if (this.isListening) {
+        this.stopListening({ reason: 'close' });
+      }
+      this.releaseMicrophoneStream();
+    });
   }
 
   initAudioUnlockListeners() {
@@ -126,6 +153,7 @@ class JarvisVoiceOverlay {
     this.dom.engineSelect = document.getElementById('jarvis-engine-select');
     this.dom.voiceSelect = document.getElementById('jarvis-voice-select');
     this.dom.langSelect = document.getElementById('jarvis-lang-select');
+    this.dom.micTimeoutSelect = document.getElementById('jarvis-mic-timeout-select');
     this.dom.pitchSlider = document.getElementById('jarvis-pitch-slider');
     this.dom.pitchVal = document.getElementById('jarvis-pitch-val');
     this.dom.rateSlider = document.getElementById('jarvis-rate-slider');
@@ -135,6 +163,9 @@ class JarvisVoiceOverlay {
     this.dom.btnMicPrompt = document.getElementById('btn-mic-prompt');
     this.dom.btnVoiceToggle = document.getElementById('btn-voice-toggle');
     this.dom.vuContainer = document.getElementById('jarvis-vu-bars');
+    this.dom.micCountdown = document.getElementById('jarvis-mic-countdown');
+    this.dom.telemetryMic = document.getElementById('jarvis-telemetry-mic');
+    this.dom.telemetryCore = document.getElementById('jarvis-telemetry-core');
   }
 
   initCanvas() {
@@ -149,13 +180,13 @@ class JarvisVoiceOverlay {
     if (!this.canvas) return;
     const rect = this.canvas.parentElement.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    const size = Math.min(rect.width, rect.height) || 420;
+    const size = Math.min(rect.width, rect.height) || 360;
     this.canvas.width = size * dpr;
     this.canvas.height = size * dpr;
     this.canvas.style.width = `${size}px`;
     this.canvas.style.height = `${size}px`;
     if (this.ctx) {
-      this.ctx.scale(dpr, dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
   }
 
@@ -179,20 +210,51 @@ class JarvisVoiceOverlay {
     if (!this.analyser) {
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 128;
-      this.analyser.smoothingTimeConstant = 0.8;
+      this.analyser.smoothingTimeConstant = 0.82;
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
       this.timeData = new Uint8Array(this.analyser.frequencyBinCount);
     }
 
     if (!this.micStream) {
       try {
-        this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        // If overlay closed or listening stopped while awaiting permission prompt, release immediately
+        if (!this.isOpen || !this.isListening) {
+          stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+          return;
+        }
+        this.micStream = stream;
         this.audioSource = this.audioCtx.createMediaStreamSource(this.micStream);
         this.audioSource.connect(this.analyser);
+        if (this.dom.telemetryMic) {
+          this.dom.telemetryMic.textContent = 'ACTIV';
+        }
       } catch (err) {
         console.warn('[J.A.R.V.I.S.] Microphone stream access denied/unavailable for visualizer:', err);
       }
     }
+  }
+
+  releaseMicrophoneStream() {
+    if (this.audioSource) {
+      try {
+        this.audioSource.disconnect();
+      } catch (e) {}
+      this.audioSource = null;
+    }
+    if (this.micStream) {
+      try {
+        this.micStream.getTracks().forEach(track => {
+          try { track.stop(); } catch (e) {}
+        });
+      } catch (e) {}
+      this.micStream = null;
+    }
+    if (this.freqData) this.freqData.fill(0);
+    if (this.timeData) this.timeData.fill(128);
+    this.currentAudioLevel = 0;
+    this.smoothedAudioLevel = 0;
+    this.updateVuBars(0);
   }
 
   // Synthesizes authentic Marvel HUD sound effects via Web Audio API oscillators
@@ -321,6 +383,9 @@ class JarvisVoiceOverlay {
         this.currentTranscript = activeText;
         this.renderUserStream(activeText, !final);
 
+        // User is actively speaking: reset inactivity countdown
+        this.resetMicInactivityTimer();
+
         // Reset silence detection timer
         clearTimeout(this.silenceTimer);
         this.silenceTimer = setTimeout(() => {
@@ -333,20 +398,22 @@ class JarvisVoiceOverlay {
 
     this.recognition.onerror = (event) => {
       console.warn('[J.A.R.V.I.S.] Speech recognition notice:', event.error);
-      if (event.error === 'not-allowed') {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         this.appendStreamSystem('Accesul la microfon a fost refuzat. Vă rugăm să permiteți accesul la microfon sau să scrieți directiva mai jos.');
-        this.stopListening();
+        this.stopListening({ reason: 'error' });
       }
     };
 
     this.recognition.onend = () => {
       if (this.isListening && this.isOpen && !this.isSpeaking && !this.isThinking) {
-        // Automatically restart speech recognition in active session
+        // Automatically restart speech recognition while within active inactivity window
         try {
           this.recognition.start();
         } catch (e) {}
       } else {
         this.isListening = false;
+        this.clearMicInactivityTimers();
+        this.releaseMicrophoneStream();
         if (this.state === 'listening') {
           this.setState('idle');
         }
@@ -354,7 +421,58 @@ class JarvisVoiceOverlay {
     };
   }
 
-  startListening() {
+  clearMicInactivityTimers() {
+    if (this.micInactivityTimer) {
+      clearTimeout(this.micInactivityTimer);
+      this.micInactivityTimer = null;
+    }
+    if (this.micCountdownInterval) {
+      clearInterval(this.micCountdownInterval);
+      this.micCountdownInterval = null;
+    }
+    this.micDeadline = 0;
+    if (this.dom.micCountdown) {
+      this.dom.micCountdown.style.display = 'none';
+      this.dom.micCountdown.classList.remove('warning');
+    }
+  }
+
+  resetMicInactivityTimer() {
+    this.clearMicInactivityTimers();
+    if (!this.isOpen || !this.isListening || this.micTimeoutSec <= 0) {
+      return;
+    }
+
+    const totalMs = this.micTimeoutSec * 1000;
+    this.micDeadline = Date.now() + totalMs;
+
+    const updateCountdownUI = () => {
+      if (!this.dom.micCountdown) return;
+      if (!this.isOpen || !this.isListening || this.micTimeoutSec <= 0) {
+        this.dom.micCountdown.style.display = 'none';
+        return;
+      }
+      const remainingSec = Math.max(0, Math.ceil((this.micDeadline - Date.now()) / 1000));
+      this.dom.micCountdown.style.display = 'inline-flex';
+      this.dom.micCountdown.textContent = `${remainingSec}s`;
+      this.dom.micCountdown.classList.toggle('warning', remainingSec <= 5);
+    };
+
+    updateCountdownUI();
+    this.micCountdownInterval = setInterval(updateCountdownUI, 500);
+
+    this.micInactivityTimer = setTimeout(() => {
+      if (this.isListening && this.isOpen && !this.currentTranscript) {
+        this.stopListening({ reason: 'inactivity' });
+      } else if (this.isListening && this.currentTranscript) {
+        // Pending speech transcript: send it rather than discarding
+        this.transmitDirective(this.currentTranscript);
+      }
+    }, totalMs);
+  }
+
+  async startListening() {
+    if (!this.isOpen) return;
     if (!this.hasRecognition) {
       this.appendStreamSystem('Recunoașterea vocală nu este suportată în acest browser. Puteți scrie comanda mai jos pentru a interacționa cu J.A.R.V.I.S.');
       return;
@@ -362,28 +480,63 @@ class JarvisVoiceOverlay {
     if (this.isSpeaking) {
       this.stopSpeaking();
     }
+    if (this.continuousRestartTimer) {
+      clearTimeout(this.continuousRestartTimer);
+      this.continuousRestartTimer = null;
+    }
+
     this.isListening = true;
     this.currentTranscript = '';
     clearTimeout(this.silenceTimer);
+    this.setState('listening');
+    this.resetMicInactivityTimer();
+    this.playSfx('listen');
+
     try {
       this.recognition.start();
     } catch (e) {
       // Already running
     }
-    this.setState('listening');
-    this.playSfx('listen');
+
+    await this.setupMicrophoneAnalyser();
   }
 
-  stopListening() {
+  stopListening(options = {}) {
+    const reason = options.reason || 'manual';
+    const wasListening = this.isListening;
     this.isListening = false;
     clearTimeout(this.silenceTimer);
+    if (this.continuousRestartTimer) {
+      clearTimeout(this.continuousRestartTimer);
+      this.continuousRestartTimer = null;
+    }
+    this.clearMicInactivityTimers();
+
     if (this.recognition) {
       try {
-        this.recognition.stop();
-      } catch (e) {}
+        // abort() immediately releases browser speech capture instead of lingering on silence
+        this.recognition.abort();
+      } catch (e) {
+        try { this.recognition.stop(); } catch (err) {}
+      }
     }
-    if (this.state === 'listening') {
+
+    this.releaseMicrophoneStream();
+
+    if (this.state === 'listening' || (wasListening && this.state !== 'thinking' && this.state !== 'speaking')) {
       this.setState('idle');
+    }
+
+    if (reason === 'inactivity') {
+      if (this.dom.statusText) {
+        this.dom.statusText.textContent = 'STANDBY // MIC OPRIT AUTOMAT (INACTIVITATE)';
+      }
+      if (this.dom.telemetryMic) {
+        this.dom.telemetryMic.textContent = 'PAUZAT';
+      }
+      this.playSfx('dismiss');
+    } else if (this.dom.telemetryMic) {
+      this.dom.telemetryMic.textContent = 'STANDBY';
     }
   }
 
@@ -392,7 +545,7 @@ class JarvisVoiceOverlay {
       if (this.currentTranscript) {
         this.transmitDirective(this.currentTranscript);
       } else {
-        this.stopListening();
+        this.stopListening({ reason: 'manual' });
       }
     } else {
       this.startListening();
@@ -818,11 +971,15 @@ class JarvisVoiceOverlay {
 
     // Continuous dialogue mode: automatically resume listening for follow-up!
     if (this.continuousMode && this.isOpen) {
-      setTimeout(() => {
+      if (this.continuousRestartTimer) {
+        clearTimeout(this.continuousRestartTimer);
+      }
+      this.continuousRestartTimer = setTimeout(() => {
+        this.continuousRestartTimer = null;
         if (this.isOpen && !this.isSpeaking && !this.isThinking) {
           this.startListening();
         }
-      }, 700);
+      }, 650);
     }
   }
 
@@ -831,23 +988,27 @@ class JarvisVoiceOverlay {
     const prompt = (text || '').trim();
     if (!prompt) return;
 
+    this.currentTranscript = '';
+    this.stopListening({ reason: 'transmit' });
+
+    // Finalize current user row before starting a new turn
+    this.renderUserStream(prompt, false);
+    document.getElementById('jarvis-stream-current-user')?.removeAttribute('id');
+
     // Direct conversational call response for "Salute Chef"
     const normalized = prompt.toLowerCase().replace(/[.,!?;:']/g, '').trim();
     if (['salute chef', 'salut chef', 'salute', 'salutare chef', 'salut sefu', 'salut seful', 'salut jarvis', 'buna chef', 'buna jarvis'].includes(normalized)) {
-      this.stopListening();
-      this.renderUserStream(prompt, false);
       const reply = "Salutare Chef! Toate sistemele sunt online. Cu ce vă pot fi de folos?";
       this.renderAiStream(reply, false);
+      document.getElementById('jarvis-stream-current-ai')?.removeAttribute('id');
       this.speak(reply);
       return;
     }
 
-    this.stopListening();
     this.isThinking = true;
     this.setState('thinking');
     this.playSfx('transmit');
 
-    this.renderUserStream(prompt, false);
     this.renderAiStream('Procesez directiva, Șefu\'...', true);
 
     // Forward to Antigravity App chat workflow
@@ -878,6 +1039,7 @@ class JarvisVoiceOverlay {
     this.isThinking = false;
     if (this.isOpen) {
       this.renderAiStream(responseText, false);
+      document.getElementById('jarvis-stream-current-ai')?.removeAttribute('id');
       this.speak(responseText);
     } else if (this.autoSpeakChat) {
       this.speak(responseText);
@@ -889,7 +1051,39 @@ class JarvisVoiceOverlay {
     this.isThinking = false;
     const msg = `A intervenit o eroare: ${errMessage}`;
     this.renderAiStream(msg, false);
+    document.getElementById('jarvis-stream-current-ai')?.removeAttribute('id');
     this.speak(msg);
+  }
+
+  getCoreStateSvg(state) {
+    switch (state) {
+      case 'listening':
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+      case 'thinking':
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>';
+      case 'speaking':
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+      case 'idle':
+      default:
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+    }
+  }
+
+  updateMicButtonUI(isActive) {
+    if (!this.dom.btnMicMain) return;
+    this.dom.btnMicMain.classList.toggle('recording', isActive);
+    this.dom.btnMicMain.innerHTML = isActive
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+  }
+
+  syncContinuousButtonUI() {
+    if (!this.dom.btnContinuous) return;
+    this.dom.btnContinuous.classList.toggle('active', this.continuousMode);
+    const label = this.dom.btnContinuous.querySelector('.jarvis-btn-text');
+    if (label) {
+      label.textContent = this.continuousMode ? 'Continuu: ON' : 'Continuu: OFF';
+    }
   }
 
   // State Management & Visual Updates
@@ -900,32 +1094,31 @@ class JarvisVoiceOverlay {
     this.dom.overlay.classList.remove('idle', 'listening', 'thinking', 'speaking');
     this.dom.overlay.classList.add(newState);
 
-    if (this.dom.btnMicMain) {
-      this.dom.btnMicMain.classList.toggle('recording', newState === 'listening');
-    }
+    this.updateMicButtonUI(newState === 'listening');
 
-    if (this.dom.statusText && this.dom.coreLabel) {
+    if (this.dom.statusText && this.dom.coreLabel && this.dom.coreIcon) {
+      this.dom.coreIcon.innerHTML = this.getCoreStateSvg(newState);
       switch (newState) {
         case 'listening':
-          this.dom.statusText.textContent = 'ASCULTARE DIRECTIVĂ // MICROFON ACTIV';
+          this.dom.statusText.textContent = 'ASCULTARE // MICROFON ACTIV';
           this.dom.coreLabel.textContent = 'ASCULTARE';
-          this.dom.coreIcon.textContent = '🎙️';
+          if (this.dom.telemetryMic) this.dom.telemetryMic.textContent = 'ACTIV';
           break;
         case 'thinking':
           this.dom.statusText.textContent = 'PROCESARE DIRECTIVĂ...';
           this.dom.coreLabel.textContent = 'ANALIZĂ';
-          this.dom.coreIcon.textContent = '⚡';
+          if (this.dom.telemetryMic) this.dom.telemetryMic.textContent = 'STANDBY';
           break;
         case 'speaking':
-          this.dom.statusText.textContent = 'J.A.R.V.I.S. RĂSPUNDE // AUDIO ACTIV';
+          this.dom.statusText.textContent = 'J.A.R.V.I.S. // SINTEZĂ VOCALĂ';
           this.dom.coreLabel.textContent = 'VORBIRE';
-          this.dom.coreIcon.textContent = '🔊';
+          if (this.dom.telemetryMic) this.dom.telemetryMic.textContent = 'STANDBY';
           break;
         case 'idle':
         default:
-          this.dom.statusText.textContent = 'STANDBY // GATA DE RECEPȚIE';
-          this.dom.coreLabel.textContent = 'ATINGE PT. VORBIRE';
-          this.dom.coreIcon.textContent = '✦';
+          this.dom.statusText.textContent = 'STANDBY // MICROFON OPRIT';
+          this.dom.coreLabel.textContent = 'PORNEȘTE MIC';
+          if (this.dom.telemetryMic) this.dom.telemetryMic.textContent = 'STANDBY';
           break;
       }
     }
@@ -1024,160 +1217,158 @@ class JarvisVoiceOverlay {
 
     ctx.clearRect(0, 0, width, height);
 
-    // Audio Analysis reading
-    let audioLevel = 0;
-    if (this.analyser && this.isListening) {
+    // Audio Analysis reading with smooth interpolation
+    let targetLevel = 0;
+    if (this.analyser && this.isListening && this.micStream) {
       this.analyser.getByteFrequencyData(this.freqData);
       this.analyser.getByteTimeDomainData(this.timeData);
       let sum = 0;
       for (let i = 0; i < this.freqData.length; i++) {
         sum += this.freqData[i];
       }
-      audioLevel = sum / (this.freqData.length * 255);
-      this.currentAudioLevel = audioLevel;
+      targetLevel = sum / (this.freqData.length * 255);
     } else if (this.isSpeaking) {
-      // Harmonic voice pulsation
-      this.currentAudioLevel = 0.35 + 0.35 * Math.sin(Date.now() / 80) * Math.cos(Date.now() / 150);
-      audioLevel = this.currentAudioLevel;
+      targetLevel = 0.34 + 0.28 * Math.sin(Date.now() / 85) * Math.cos(Date.now() / 160);
     } else if (this.isThinking) {
-      this.currentAudioLevel = 0.4 + 0.25 * Math.sin(Date.now() / 120);
-      audioLevel = this.currentAudioLevel;
+      targetLevel = 0.36 + 0.2 * Math.sin(Date.now() / 130);
     } else {
-      this.currentAudioLevel = 0.05 + 0.05 * Math.sin(Date.now() / 600);
-      audioLevel = this.currentAudioLevel;
+      targetLevel = 0.04 + 0.03 * Math.sin(Date.now() / 700);
     }
+
+    this.smoothedAudioLevel += (targetLevel - this.smoothedAudioLevel) * 0.22;
+    const audioLevel = this.smoothedAudioLevel;
+    this.currentAudioLevel = audioLevel;
 
     // Dynamic Colors based on State
-    let primaryColor = '#00f0ff';
-    let secondaryColor = '#0077ff';
-    let glowColor = 'rgba(0, 240, 255, 0.45)';
+    let primaryColor = '#22d3ee';
+    let secondaryColor = '#3b82f6';
+    let glowColor = 'rgba(34, 211, 238, 0.28)';
 
     if (this.state === 'thinking') {
-      primaryColor = '#ffaa00';
-      secondaryColor = '#ffd700';
-      glowColor = 'rgba(255, 170, 0, 0.45)';
-      this.rotationAngle += 0.045; // Faster rotation when analyzing
+      primaryColor = '#f59e0b';
+      secondaryColor = '#fbbf24';
+      glowColor = 'rgba(245, 158, 11, 0.32)';
+      this.rotationAngle += 0.038;
     } else if (this.state === 'speaking') {
-      primaryColor = '#00ffa3';
-      secondaryColor = '#00f0ff';
-      glowColor = 'rgba(0, 255, 163, 0.45)';
-      this.rotationAngle += 0.015;
+      primaryColor = '#10b981';
+      secondaryColor = '#22d3ee';
+      glowColor = 'rgba(16, 185, 129, 0.32)';
+      this.rotationAngle += 0.014;
     } else if (this.state === 'listening') {
-      primaryColor = '#00f0ff';
-      secondaryColor = '#38bdf8';
-      glowColor = 'rgba(0, 240, 255, 0.55)';
-      this.rotationAngle += 0.012;
+      primaryColor = '#67e8f9';
+      secondaryColor = '#22d3ee';
+      glowColor = 'rgba(34, 211, 238, 0.38)';
+      this.rotationAngle += 0.011;
     } else {
-      this.rotationAngle += 0.005;
+      primaryColor = 'rgba(103, 232, 249, 0.65)';
+      secondaryColor = 'rgba(59, 130, 246, 0.45)';
+      glowColor = 'rgba(34, 211, 238, 0.14)';
+      this.rotationAngle += 0.0035;
     }
 
-    this.pulsePhase += 0.05;
+    this.pulsePhase += 0.045;
 
-    // 1. Radial Background Ambient Glow
-    const bgGlow = ctx.createRadialGradient(cx, cy, baseR * 0.2, cx, cy, baseR * 1.3);
+    // 1. Soft Radial Core Aura
+    const bgGlow = ctx.createRadialGradient(cx, cy, baseR * 0.25, cx, cy, baseR * 1.25);
     bgGlow.addColorStop(0, glowColor);
-    bgGlow.addColorStop(0.7, 'rgba(0, 0, 0, 0.05)');
+    bgGlow.addColorStop(0.65, 'rgba(3, 12, 28, 0.08)');
     bgGlow.addColorStop(1, 'transparent');
     ctx.fillStyle = bgGlow;
     ctx.beginPath();
-    ctx.arc(cx, cy, baseR * 1.3, 0, Math.PI * 2);
+    ctx.arc(cx, cy, baseR * 1.25, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Segmented Compass Radar Ring with Ticks
+    // 2. Precision Calibrated Compass Dial (72 ticks)
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(this.rotationAngle);
 
-    const numTicks = 60;
+    const numTicks = 72;
     for (let i = 0; i < numTicks; i++) {
       const angle = (i * Math.PI * 2) / numTicks;
-      const isMajor = i % 5 === 0;
-      const tickInner = baseR * 0.96;
-      const tickOuter = isMajor ? baseR * 1.05 : baseR * 1.01;
+      const isMajor = i % 6 === 0;
+      const tickInner = baseR * 0.98;
+      const tickOuter = isMajor ? baseR * 1.07 : baseR * 1.025;
 
       ctx.beginPath();
       ctx.moveTo(Math.cos(angle) * tickInner, Math.sin(angle) * tickInner);
       ctx.lineTo(Math.cos(angle) * tickOuter, Math.sin(angle) * tickOuter);
-      ctx.strokeStyle = isMajor ? primaryColor : 'rgba(0, 240, 255, 0.25)';
-      ctx.lineWidth = isMajor ? 2 : 1;
+      ctx.strokeStyle = isMajor ? primaryColor : 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = isMajor ? 1.6 : 1;
       ctx.stroke();
     }
     ctx.restore();
 
-    // 3. Audio-Reactive Radial Equalizer Bars
-    const numBars = 48;
+    // 3. Sleek Audio-Reactive Radial Equalizer Bars
+    const numBars = 56;
     for (let i = 0; i < numBars; i++) {
       const angle = (i * Math.PI * 2) / numBars;
-      let barHeight = 6;
+      let barHeight = 3;
 
-      if (this.freqData && (this.isListening || this.isSpeaking)) {
-        const bin = Math.floor((i / numBars) * (this.freqData.length / 2));
+      if (this.freqData && this.isListening && this.micStream) {
+        const bin = Math.floor((i / numBars) * (this.freqData.length * 0.55));
         const val = this.freqData[bin] || 0;
-        barHeight = 4 + (val / 255) * baseR * 0.45;
+        barHeight = 3 + (val / 255) * baseR * 0.36;
+      } else if (this.isSpeaking || this.isThinking) {
+        barHeight = 4 + Math.abs(Math.sin(this.pulsePhase * 1.5 + i * 0.28)) * (audioLevel * baseR * 0.32);
       } else {
-        // Procedural breathing wave
-        barHeight = 4 + Math.sin(this.pulsePhase + i * 0.3) * (audioLevel * baseR * 0.4);
+        barHeight = 2.5 + (Math.sin(this.pulsePhase + i * 0.25) * 0.5 + 0.5) * 3.5;
       }
 
-      const rInner = baseR * 0.85;
+      const rInner = baseR * 0.84;
       const rOuter = rInner + barHeight;
 
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(angle) * rInner, cy + Math.sin(angle) * rInner);
       ctx.lineTo(cx + Math.cos(angle) * rOuter, cy + Math.sin(angle) * rOuter);
       ctx.strokeStyle = primaryColor;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.shadowColor = primaryColor;
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = this.state === 'idle' ? 3 : 7;
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
 
-    // 4. Counter-Rotating Chevron Bracket Ring
+    // 4. Counter-Rotating Segmented Telemetry Arcs
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(-this.rotationAngle * 1.4);
+    ctx.rotate(-this.rotationAngle * 1.35);
 
-    const numChevrons = 6;
+    const numChevrons = 4;
     for (let i = 0; i < numChevrons; i++) {
       const a = (i * Math.PI * 2) / numChevrons;
       const r = baseR * 0.72;
       ctx.beginPath();
-      ctx.arc(0, 0, r, a - 0.25, a + 0.25);
+      ctx.arc(0, 0, r, a - 0.34, a + 0.34);
       ctx.strokeStyle = secondaryColor;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.2;
       ctx.shadowColor = secondaryColor;
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 8;
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
     ctx.restore();
 
-    // 5. Central Concentric Reactor Core Rings
+    // 5. Inner Dashed Orbital Ring
     ctx.beginPath();
-    ctx.arc(cx, cy, baseR * 0.48, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.4)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 6]);
+    ctx.arc(cx, cy, baseR * 0.56, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.26)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 6]);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 6. Center Energy Heart Pulse
-    const heartR = baseR * (0.32 + audioLevel * 0.12);
-    const heartGlow = ctx.createRadialGradient(cx, cy, 0, cx, cy, heartR);
-    heartGlow.addColorStop(0, '#ffffff');
-    heartGlow.addColorStop(0.3, primaryColor);
-    heartGlow.addColorStop(0.8, secondaryColor);
+    // 6. Subtle Core Halo Behind Center Button
+    const heartR = baseR * (0.42 + audioLevel * 0.08);
+    const heartGlow = ctx.createRadialGradient(cx, cy, baseR * 0.16, cx, cy, heartR);
+    heartGlow.addColorStop(0, glowColor);
     heartGlow.addColorStop(1, 'transparent');
 
     ctx.beginPath();
     ctx.arc(cx, cy, heartR, 0, Math.PI * 2);
     ctx.fillStyle = heartGlow;
-    ctx.shadowColor = primaryColor;
-    ctx.shadowBlur = 20;
     ctx.fill();
-    ctx.shadowBlur = 0;
 
     // Update bottom VU meter bars if present
     this.updateVuBars(audioLevel);
@@ -1187,11 +1378,17 @@ class JarvisVoiceOverlay {
     if (!this.dom.vuContainer) return;
     const sticks = this.dom.vuContainer.children;
     const count = sticks.length;
+    const isActive = this.isListening || this.isSpeaking || this.isThinking;
     for (let i = 0; i < count; i++) {
-      const distFromCenter = Math.abs(i - count / 2) / (count / 2);
-      const factor = Math.max(0, 1 - distFromCenter);
-      const h = Math.max(4, Math.min(22, level * 28 * factor + Math.random() * 4));
-      sticks[i].style.height = `${h}px`;
+      if (!isActive) {
+        sticks[i].style.height = '3px';
+        continue;
+      }
+      const distFromCenter = Math.abs(i - (count - 1) / 2) / (count / 2);
+      const factor = Math.max(0.15, 1 - distFromCenter);
+      const wave = Math.sin(this.pulsePhase * 2 + i * 0.45) * 0.5 + 0.5;
+      const h = Math.max(3, Math.min(20, level * 24 * factor + wave * 4));
+      sticks[i].style.height = `${h.toFixed(1)}px`;
     }
   }
 
@@ -1203,8 +1400,23 @@ class JarvisVoiceOverlay {
     this.dom.btnHeaderJarvis?.classList.add('active');
     this.dom.btnMicPrompt?.classList.add('active');
 
+    // Sync active model label into telemetry chip
+    if (this.dom.telemetryCore) {
+      const model = this.app?.currentModel || this.app?.dom?.modelSelect?.value || '';
+      this.dom.telemetryCore.textContent = model ? model.toUpperCase().replace(/-/g, ' ').slice(0, 18) : 'NEURAL';
+    }
+    if (this.dom.telemetryMic) {
+      this.dom.telemetryMic.textContent = 'STANDBY';
+    }
+    if (this.dom.micTimeoutSelect) {
+      this.dom.micTimeoutSelect.value = String(this.micTimeoutSec);
+    }
+    this.syncContinuousButtonUI();
+
+    document.getElementById('jarvis-stream-current-user')?.removeAttribute('id');
+    document.getElementById('jarvis-stream-current-ai')?.removeAttribute('id');
+
     this.playSfx('call_connect');
-    await this.setupMicrophoneAnalyser();
     this.resizeCanvas();
     this.startAnimationLoop();
 
@@ -1215,14 +1427,20 @@ class JarvisVoiceOverlay {
       this.recognitionLanguage && this.recognitionLanguage.startsWith('ro') ? defaultRo : defaultEn
     );
     this.renderAiStream(greeting, false);
+    document.getElementById('jarvis-stream-current-ai')?.removeAttribute('id');
     this.speak(greeting);
   }
 
   close() {
     if (!this.isOpen) return;
     this.isOpen = false;
-    this.stopListening();
+    if (this.continuousRestartTimer) {
+      clearTimeout(this.continuousRestartTimer);
+      this.continuousRestartTimer = null;
+    }
+    this.stopListening({ reason: 'close' });
     this.stopSpeaking();
+    this.releaseMicrophoneStream();
     this.stopAnimationLoop();
     this.playSfx('dismiss');
 
@@ -1280,9 +1498,22 @@ class JarvisVoiceOverlay {
     // Continuous Mode Toggle
     this.dom.btnContinuous?.addEventListener('click', () => {
       this.continuousMode = !this.continuousMode;
-      this.dom.btnContinuous.classList.toggle('active', this.continuousMode);
-      this.dom.btnContinuous.textContent = this.continuousMode ? '🔄 Continuu: PORNIT' : '🔄 Continuu: OPRIT';
+      localStorage.setItem('jarvis_continuous', this.continuousMode);
+      this.syncContinuousButtonUI();
     });
+
+    // Mic Inactivity Timeout Selection
+    if (this.dom.micTimeoutSelect) {
+      this.dom.micTimeoutSelect.value = String(this.micTimeoutSec);
+      this.dom.micTimeoutSelect.addEventListener('change', (e) => {
+        const val = parseInt(e.target.value, 10);
+        this.micTimeoutSec = Number.isNaN(val) ? 30 : Math.max(0, val);
+        localStorage.setItem('jarvis_mic_timeout', String(this.micTimeoutSec));
+        if (this.isListening) {
+          this.resetMicInactivityTimer();
+        }
+      });
+    }
 
     // Settings Card Toggle
     this.dom.btnSettings?.addEventListener('click', (e) => {
@@ -1422,9 +1653,17 @@ class JarvisVoiceOverlay {
     if (s.continuous !== undefined) {
       this.continuousMode = !!s.continuous;
       localStorage.setItem('jarvis_continuous', this.continuousMode);
-      if (this.dom.btnContinuous) {
-        this.dom.btnContinuous.classList.toggle('active', this.continuousMode);
-        this.dom.btnContinuous.textContent = this.continuousMode ? '🔄 Continuu: PORNIT' : '🔄 Continuu: OPRIT';
+      this.syncContinuousButtonUI();
+    }
+    if (s.micTimeout !== undefined) {
+      const parsed = parseInt(s.micTimeout, 10);
+      this.micTimeoutSec = Number.isNaN(parsed) ? 30 : Math.max(0, parsed);
+      localStorage.setItem('jarvis_mic_timeout', String(this.micTimeoutSec));
+      if (this.dom.micTimeoutSelect) {
+        this.dom.micTimeoutSelect.value = String(this.micTimeoutSec);
+      }
+      if (this.isListening) {
+        this.resetMicInactivityTimer();
       }
     }
     if (s.greeting !== undefined) {

@@ -3790,6 +3790,7 @@ class AgyApp {
     const pitchVal = document.getElementById('settings-jarvis-pitch-val');
     const autoSpeakCheckbox = document.getElementById('settings-jarvis-auto-speak');
     const contCheckbox = document.getElementById('settings-jarvis-continuous');
+    const micTimeoutSelect = document.getElementById('settings-jarvis-mic-timeout');
     const greetingInput = document.getElementById('settings-jarvis-greeting');
 
     const curLang = localStorage.getItem('jarvis_rec_lang') || 'ro-RO';
@@ -3798,6 +3799,7 @@ class AgyApp {
     const curPitch = parseFloat(localStorage.getItem('jarvis_pitch')) || 0.94;
     const curAutoSpeak = localStorage.getItem('jarvis_auto_speak_chat') !== 'false';
     const curCont = localStorage.getItem('jarvis_continuous') !== 'false';
+    const curMicTimeout = localStorage.getItem('jarvis_mic_timeout') ?? '30';
     const curGreeting = localStorage.getItem('jarvis_greeting') || '';
     const curVoiceName = localStorage.getItem('jarvis_voice_name') || '';
 
@@ -3809,6 +3811,7 @@ class AgyApp {
     if (pitchVal) pitchVal.textContent = curPitch.toFixed(2);
     if (autoSpeakCheckbox) autoSpeakCheckbox.checked = curAutoSpeak;
     if (contCheckbox) contCheckbox.checked = curCont;
+    if (micTimeoutSelect) micTimeoutSelect.value = curMicTimeout;
     if (greetingInput) {
       greetingInput.value = curGreeting;
       greetingInput.placeholder = curLang.startsWith('ro')
@@ -3846,6 +3849,7 @@ class AgyApp {
     const pitchSlider = document.getElementById('settings-jarvis-pitch');
     const autoSpeakCheckbox = document.getElementById('settings-jarvis-auto-speak');
     const contCheckbox = document.getElementById('settings-jarvis-continuous');
+    const micTimeoutSelect = document.getElementById('settings-jarvis-mic-timeout');
     const greetingInput = document.getElementById('settings-jarvis-greeting');
 
     const s = {
@@ -3856,6 +3860,7 @@ class AgyApp {
       pitch: pitchSlider ? parseFloat(pitchSlider.value) : 0.94,
       autoSpeak: autoSpeakCheckbox ? autoSpeakCheckbox.checked : true,
       continuous: contCheckbox ? contCheckbox.checked : true,
+      micTimeout: micTimeoutSelect ? parseInt(micTimeoutSelect.value, 10) : 30,
       greeting: greetingInput ? greetingInput.value.trim() : ''
     };
 
@@ -3866,6 +3871,7 @@ class AgyApp {
     localStorage.setItem('jarvis_pitch', s.pitch);
     localStorage.setItem('jarvis_auto_speak_chat', s.autoSpeak);
     localStorage.setItem('jarvis_continuous', s.continuous);
+    localStorage.setItem('jarvis_mic_timeout', String(s.micTimeout));
     localStorage.setItem('jarvis_greeting', s.greeting);
 
     if (this.jarvis) {
