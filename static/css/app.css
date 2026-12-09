@@ -1226,18 +1226,25 @@ button, a, input, select, textarea, .suggestion-card, .conv-item, .design-tab-bt
 }
 
 .avatar.assistant {
-  background: radial-gradient(circle at center, rgba(49, 134, 255, 0.2) 0%, rgba(20, 22, 30, 0.85) 100%);
-  border: 1px solid rgba(49, 134, 255, 0.35);
-  box-shadow: 0 0 14px rgba(49, 134, 255, 0.25);
+  background: var(--surface-card);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+[data-theme="light"] .avatar.assistant {
+  background: #ffffff;
+  border: 1px solid rgba(2, 132, 199, 0.22);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 
 .avatar-antigravity-img {
   width: 22px;
   height: 22px;
   display: block;
+  object-fit: contain;
 }
 
 .message-bubble {

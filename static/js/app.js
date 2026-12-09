@@ -2634,7 +2634,7 @@ class AgyApp {
     if (msg.role === 'user') {
       avatar.textContent = '👤';
     } else {
-      avatar.innerHTML = '<img src="/static/assets/antigravity-mark.svg" class="avatar-antigravity-img" alt="AGY" />';
+      avatar.innerHTML = '<img src="/static/assets/antigravity-mark.svg?v=2" class="avatar-antigravity-img" alt="AGY" />';
     }
 
     const bubble = document.createElement('div');
