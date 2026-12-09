@@ -827,15 +827,19 @@ button, a, input, select, textarea, .suggestion-card, .conv-item, .design-tab-bt
   right: 0;
   height: auto;
   min-height: 0;
-  background: transparent !important;
+  background: linear-gradient(180deg, var(--bg-primary) 0%, rgba(13, 17, 23, 0.75) 60%, transparent 100%) !important;
   border-bottom: none !important;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 24px;
+  padding: 16px 24px 20px 24px;
   pointer-events: none;
-  z-index: 30;
+  z-index: 60;
   box-sizing: border-box;
+}
+
+[data-theme="light"] .chat-header {
+  background: linear-gradient(180deg, var(--bg-primary) 0%, rgba(248, 250, 252, 0.8) 60%, transparent 100%) !important;
 }
 
 .chat-header-left {
@@ -964,6 +968,9 @@ button, a, input, select, textarea, .suggestion-card, .conv-item, .design-tab-bt
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   pointer-events: auto;
   overflow: visible;
+  position: relative;
+  z-index: 61;
+  isolation: isolate;
   transition: all 0.2s ease;
 }
 
@@ -1028,6 +1035,8 @@ button, a, input, select, textarea, .suggestion-card, .conv-item, .design-tab-bt
   width: 100%;
   max-width: 100%;
   min-width: 0;
+  position: relative;
+  z-index: 1;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
@@ -2060,21 +2069,24 @@ input:checked + .slider:before {
   line-height: 1;
 }
 
+.btn-header-icon-only.btn-header-processes.has-active {
+  width: auto;
+  padding: 0 10px !important;
+  gap: 5px !important;
+}
+
 .btn-header-icon-only .processes-count-badge {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  background: var(--accent-primary);
-  color: #fff;
-  border: 2px solid var(--surface-card);
-  font-size: 10px;
+  position: static;
+  background: #0284c7;
+  color: #ffffff;
+  border: none;
+  font-size: 11px;
   font-family: var(--font-mono);
   font-weight: 700;
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: var(--radius-full);
   line-height: 1.1;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-  z-index: 2;
+  flex-shrink: 0;
 }
 
 .btn-header-icon-only .cli-btn-dot,
@@ -2187,9 +2199,9 @@ input:checked + .slider:before {
 
 .btn-header-processes.has-active .processes-count-badge,
 .processes-count-badge.has-active {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
-  border-color: rgba(16, 185, 129, 0.4);
+  background: #059669;
+  color: #ffffff;
+  border-color: #059669;
 }
 
 /* Live Action Status Banner - Disabled/Hidden per user request */
@@ -3065,14 +3077,13 @@ input:checked + .slider:before {
     right: 0 !important;
     height: auto !important;
     min-height: 0 !important;
-    padding: 10px 14px !important;
+    padding: 10px 14px 14px 14px !important;
     display: flex !important;
     align-items: center !important;
     justify-content: space-between !important;
-    background: transparent !important;
     border-bottom: none !important;
     pointer-events: none !important;
-    z-index: 30 !important;
+    z-index: 60 !important;
   }
 
   .chat-header-left {
