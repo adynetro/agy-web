@@ -182,13 +182,24 @@ class CronManager:
         now = time.time()
         job1 = CronJob(
             id="cron_homelab_health",
-            name="Homelab & Proxmox Health Check",
-            description="Daily automated audit of Proxmox VE hypervisor status, VM/LXC health, and Home Assistant OS.",
+            name="Uptime Kuma Status Check",
+            description="Daily homelab status report sourced exclusively from Uptime Kuma (LXC 108 / status.chiscari.ro).",
             cron_expression="0 8 * * *",
-            prompt="Run a comprehensive homelab health check: verify pve status, check Home Assistant OS health with `ha core info`, inspect storage pool usage with `pve pvesm status`, and report any degraded containers or failed units.",
+            prompt=(
+                "Generate a concise homelab status report using ONLY Uptime Kuma (`http://10.0.0.170:3001`). "
+                "Do NOT run backups, package updates, Proxmox SSH commands, Home Assistant checks, or individual container checks.\n\n"
+                "Fetch the status page data from:\n"
+                "- `http://10.0.0.170:3001/api/status-page/services`\n"
+                "- `http://10.0.0.170:3001/api/status-page/heartbeat/services`\n\n"
+                "Report:\n"
+                "1. Overall summary (total monitors, count UP / DOWN / PENDING / MAINTENANCE, and any active incidents or maintenance windows).\n"
+                "2. Any DOWN, PENDING, or degraded monitors with their group, last message/error, ping, and 24h uptime percentage.\n"
+                "3. Summary by monitor group showing status, ping (ms), and 24h uptime (%) for each service. Keep the output concise and well-formatted for Discord."
+            ),
             mode="yolo",
             target_type="new",
             enabled=False,
+            timeout_seconds=180,
             created_at=now,
             updated_at=now,
             next_run_at=get_next_run("0 8 * * *", now),
